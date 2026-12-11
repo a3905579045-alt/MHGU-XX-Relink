@@ -61,6 +61,9 @@ static void ImGui_ImplVulkan_UpdateTexture(ImTextureData *) {}
 #include "log.h"
 #include "menu_confirm.h"
 #include "overlay.h"
+#ifdef __ANDROID__
+#include "touch/controls.h"
+#endif
 #include "pause.h"
 #include "hle/chat.h"
 #include "settings_locale.h"
@@ -253,10 +256,30 @@ bool overlay_event(const SDL_Event *e) {
     if (!g_open) return false;
     SDL_Window *w = ui_window();
     float density = w ? SDL_GetWindowPixelDensity(w) : 1.0f;  // (ImGui works in the image's pixels)
+    int window_w = 0, window_h = 0;
+    if (w) {
+        if (!SDL_GetWindowSizeInPixels(w, &window_w, &window_h) || window_w <= 0 || window_h <= 0) {
+            int logical_w = 0, logical_h = 0;
+            SDL_GetWindowSize(w, &logical_w, &logical_h);
+            window_w = (int)(logical_w * density + 0.5f);
+            window_h = (int)(logical_h * density + 0.5f);
+        }
+    }
+    if (window_w <= 0 || window_h <= 0) {
+        window_w = (int)ImGui::GetIO().DisplaySize.x;
+        window_h = (int)ImGui::GetIO().DisplaySize.y;
+    }
     Ev v = {};
     switch (e->type) {
     case SDL_EVENT_MOUSE_MOTION:
         v.kind = Ev::POS, v.x = e->motion.x * density, v.y = e->motion.y * density;
+        break;
+    case SDL_EVENT_FINGER_MOTION:
+        v.kind = Ev::POS, v.x = e->tfinger.x * window_w, v.y = e->tfinger.y * window_h;
+        break;
+    case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_CANCELED:
+        v.kind = Ev::BUTTON, v.button = ImGuiMouseButton_Left, v.down = e->type == SDL_EVENT_FINGER_DOWN;
+        v.x = e->tfinger.x * window_w, v.y = e->tfinger.y * window_h;
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
         static const int map[] = {-1, ImGuiMouseButton_Left, ImGuiMouseButton_Middle, ImGuiMouseButton_Right, 3, 4};
@@ -1151,7 +1174,12 @@ void overlay_frame(void *cpu) {
     bool hdr_stats = false;
 #endif
     bool paused = pause_held();
-    if (!open && !free_render && !notice && !chat && !fps && !loading && !hdr_stats && !paused) {  // (nothing to draw)
+#ifdef __ANDROID__
+    bool touch = touch_controls_visible();
+#else
+    bool touch = false;
+#endif
+    if (!open && !free_render && !notice && !chat && !fps && !loading && !hdr_stats && !paused && !touch) {  // (nothing to draw)
         std::lock_guard<std::mutex> l(g_snap_lock);
         if (g_snap.Valid) snap_clear();
         apply_input(io);  // (keep the queue short)
@@ -1224,6 +1252,9 @@ void overlay_frame(void *cpu) {
     if (fps) draw_fps(now);
     if (hdr_stats) draw_hdr_analysis(g_hdr_stats, scale);
     if (loading) draw_loading(now, scale, loading);
+#ifdef __ANDROID__
+    touch_controls_draw();
+#endif
     ImGui::Render();
 
     ImDrawData *dd = ImGui::GetDrawData();

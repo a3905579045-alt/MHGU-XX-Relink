@@ -46,6 +46,9 @@
 #include "settings_panel.h"
 #include "rt.h"
 #include "textinput.h"
+#ifdef __ANDROID__
+#include "touch/controls.h"
+#endif
 
 #define B(x) (1ull << (x))
 
@@ -1132,6 +1135,10 @@ void host_input_event(const SDL_Event *e) {
     }
     mods_mouse_event(e);  // (the mouse for mods: every event, whoever takes it)
     mods_key_event(e);
+#ifdef __ANDROID__
+    // Touch controls own finger events only when no controller or overlay menu is active.
+    if (!overlay_menu_open() && !pad && touch_controls_event(e, true)) return;
+#endif
     if (overlay_event(e)) return;  // (Forge's menu open: keyboard and mouse are its)
     if (chat_mouse(e)) return;  // (typing a line of chat: the mouse drags its box)
     if (textinput_event(e)) return;  // (typing into a text entry: not controller buttons)
@@ -1252,7 +1259,7 @@ void host_input_mouse_status(void) {
     else LOG("[mouse] no menu for the pointer (slider %d), pointer mode %d\n", menuptr_slider_open(), menu_ptr);
 }
 
-static void mouse_update(int *rx, int *ry) {
+static void mouse_update(int *rx, int *ry, bool touch_motion) {
     // (Forge's menu, the chat box, a mod's free pointer: the pointer is theirs)
     // A click captures the mouse anywhere and Esc lets it go (MouseCapture = Click, the default). With MouseCapture = Hunt
     // it is also captured by itself while the hunt camera is the mouse's, and let go again when that camera stops (the
@@ -1332,7 +1339,7 @@ static void mouse_update(int *rx, int *ry) {
         vx += (mouse_dx / dt - vx) * a, vy += (mouse_dy / dt - vy) * a;
     }
     mouse_dx = mouse_dy = 0;
-    if (!mouse_captured && now >= test_until) vx = vy = 0;  // (let go while moving: the stick stops at once)
+    if (!mouse_captured && now >= test_until && !touch_motion) vx = vy = 0;  // (touch drag needs no OS mouse capture)
     float s = config_live_mouse_sensitivity() / MOUSE_FULL_SPEED;
     float x = vx * s, y = -vy * s;  // (the mouse's y is down, the stick's up)
     float m = sqrtf(x * x + y * y);
@@ -1628,7 +1635,27 @@ void host_input_update(void) {
     int k = bind_held(BIND_WALK, true) ? 16000 : 32767;
     if (kx && ky) k = k * 7071 / 10000;  // diagonals: same length as straight
     lx += kx * k, ly += ky * k;
-    mouse_update(&rx, &ry);
+#ifdef __ANDROID__
+    touch_controls_set_active(!pad && !overlay_menu_open());
+    uint64_t touch_buttons = 0;
+    int32_t touch_lx = 0, touch_ly = 0;
+    touch_controls_input(&touch_buttons, &touch_lx, &touch_ly);
+    stick_deadzone(&touch_lx, &touch_ly, config_live_stick_deadzone(0));
+    b |= touch_buttons;
+    lx += touch_lx; ly += touch_ly;
+    float touch_dx = 0, touch_dy = 0;
+    bool touch_motion = touch_controls_take_camera_delta(&touch_dx, &touch_dy);
+    mouse_dx += touch_dx; mouse_dy += touch_dy;
+    mouse_update(&rx, &ry, touch_motion);
+    int touch_scroll = touch_controls_take_item_scroll();
+    if (touch_scroll) itembar_scroll(touch_scroll);
+    if (touch_controls_take_settings_request()) {
+        touch_controls_set_active(false);
+        overlay_toggle_settings();
+    }
+#else
+    mouse_update(&rx, &ry, false);
+#endif
 
     if (pad) {
         static const struct { SDL_GamepadButton sdl; int btn; } pad_buttons[] = {
