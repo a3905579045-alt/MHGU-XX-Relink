@@ -61,13 +61,13 @@ static void ImGui_ImplVulkan_UpdateTexture(ImTextureData *) {}
 #include "log.h"
 #include "menu_confirm.h"
 #include "overlay.h"
-#ifdef __ANDROID__
-#include "touch/controls.h"
-#endif
 #include "pause.h"
 #include "hle/chat.h"
 #include "settings_locale.h"
 #include "settings_panel.h"
+#if MHGU_TOUCH_PAD
+#include "touch/virtual_pad.h"
+#endif
 
 extern "C" volatile uint64_t g_present_count;  // (runtime/rt.h: frames the game presented)
 
@@ -125,6 +125,9 @@ static bool is_menu_key(const SDL_KeyboardEvent &k) {
 struct Ev {
     enum { POS, BUTTON, WHEEL, KEY, TEXT, FOCUS, CLEAR } kind;
     bool down;
+#if MHGU_TOUCH_GESTURES
+    bool touch;
+#endif
     int button;
     float x, y;
     ImGuiKey key;
@@ -204,9 +207,13 @@ static void set_open(bool open) {
     g_forge_open = open;
     if (!open) g_forge_over = false;  // (the settings under it, if any, come back)
     g_open = open || g_settings_open;
+#ifdef __ANDROID__
+    SDL_HideCursor();
+#else
     SDL_Window *w = ui_window();
     if (g_open) SDL_ShowCursor();  // (full screen hides it: runtime/ui.c)
     else if (w && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN)) SDL_HideCursor();
+#endif
     Ev e = {};
     e.kind = Ev::CLEAR;  // (keys and buttons held as it opens or closes: released)
     queue(e);
@@ -256,36 +263,42 @@ bool overlay_event(const SDL_Event *e) {
     if (!g_open) return false;
     SDL_Window *w = ui_window();
     float density = w ? SDL_GetWindowPixelDensity(w) : 1.0f;  // (ImGui works in the image's pixels)
-    int window_w = 0, window_h = 0;
-    if (w) {
-        if (!SDL_GetWindowSizeInPixels(w, &window_w, &window_h) || window_w <= 0 || window_h <= 0) {
-            int logical_w = 0, logical_h = 0;
-            SDL_GetWindowSize(w, &logical_w, &logical_h);
-            window_w = (int)(logical_w * density + 0.5f);
-            window_h = (int)(logical_h * density + 0.5f);
-        }
-    }
-    if (window_w <= 0 || window_h <= 0) {
-        window_w = (int)ImGui::GetIO().DisplaySize.x;
-        window_h = (int)ImGui::GetIO().DisplaySize.y;
-    }
     Ev v = {};
     switch (e->type) {
     case SDL_EVENT_MOUSE_MOTION:
         v.kind = Ev::POS, v.x = e->motion.x * density, v.y = e->motion.y * density;
+#if MHGU_TOUCH_GESTURES
+        v.touch = e->motion.which == SDL_TOUCH_MOUSEID;
+#endif
         break;
+#ifndef __ANDROID__
     case SDL_EVENT_FINGER_MOTION:
-        v.kind = Ev::POS, v.x = e->tfinger.x * window_w, v.y = e->tfinger.y * window_h;
+    case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_CANCELED: {
+        int width = 0, height = 0;
+        if (w && (!SDL_GetWindowSizeInPixels(w, &width, &height) || width <= 0 || height <= 0)) {
+            int logical_w = 0, logical_h = 0;
+            SDL_GetWindowSize(w, &logical_w, &logical_h);
+            width = (int)(logical_w * density + 0.5f);
+            height = (int)(logical_h * density + 0.5f);
+        }
+        if (width <= 0 || height <= 0) {
+            width = (int)ImGui::GetIO().DisplaySize.x;
+            height = (int)ImGui::GetIO().DisplaySize.y;
+        }
+        v.kind = e->type == SDL_EVENT_FINGER_MOTION ? Ev::POS : Ev::BUTTON;
+        v.button = ImGuiMouseButton_Left, v.down = e->type == SDL_EVENT_FINGER_DOWN;
+        v.x = e->tfinger.x * width, v.y = e->tfinger.y * height;
         break;
-    case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_CANCELED:
-        v.kind = Ev::BUTTON, v.button = ImGuiMouseButton_Left, v.down = e->type == SDL_EVENT_FINGER_DOWN;
-        v.x = e->tfinger.x * window_w, v.y = e->tfinger.y * window_h;
-        break;
+    }
+#endif
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
         static const int map[] = {-1, ImGuiMouseButton_Left, ImGuiMouseButton_Middle, ImGuiMouseButton_Right, 3, 4};
         if (e->button.button >= 6 || map[e->button.button] < 0) return true;
         v.kind = Ev::BUTTON, v.button = map[e->button.button], v.down = e->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         v.x = e->button.x * density, v.y = e->button.y * density;
+#if MHGU_TOUCH_GESTURES
+        v.touch = e->button.which == SDL_TOUCH_MOUSEID;
+#endif
         break;
     }
     case SDL_EVENT_MOUSE_WHEEL:
@@ -340,6 +353,10 @@ static void apply_input(ImGuiIO &io) {
         g_pad_fresh = false;
     }
     for (const Ev &e : evs) {
+#if MHGU_TOUCH_GESTURES
+        if (e.kind == Ev::POS || e.kind == Ev::BUTTON)
+            io.AddMouseSourceEvent(e.touch ? ImGuiMouseSource_TouchScreen : ImGuiMouseSource_Mouse);
+#endif
         switch (e.kind) {
         case Ev::POS: io.AddMousePosEvent(e.x, e.y); break;
         case Ev::BUTTON:
@@ -1174,10 +1191,10 @@ void overlay_frame(void *cpu) {
     bool hdr_stats = false;
 #endif
     bool paused = pause_held();
-#ifdef __ANDROID__
-    bool touch = touch_controls_visible();
+#if MHGU_TOUCH_PAD
+    bool touch = !open && !chat && !loading && virtual_pad_visible();
 #else
-    bool touch = false;
+    constexpr bool touch = false;
 #endif
     if (!open && !free_render && !notice && !chat && !fps && !loading && !hdr_stats && !paused && !touch) {  // (nothing to draw)
         std::lock_guard<std::mutex> l(g_snap_lock);
@@ -1252,8 +1269,8 @@ void overlay_frame(void *cpu) {
     if (fps) draw_fps(now);
     if (hdr_stats) draw_hdr_analysis(g_hdr_stats, scale);
     if (loading) draw_loading(now, scale, loading);
-#ifdef __ANDROID__
-    touch_controls_draw();
+#if MHGU_TOUCH_PAD
+    if (touch) virtual_pad_draw();
 #endif
     ImGui::Render();
 

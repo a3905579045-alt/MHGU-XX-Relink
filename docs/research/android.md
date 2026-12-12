@@ -1,7 +1,13 @@
 # Android build (planned 2026-10-25, assessed and started 2026-10-31: runs in the emulator)
 
-Goal: the port on Android phones / tablets, played with a controller (Bluetooth or USB). No touch controls: the game
-doesn't suit them, so none are planned. Players bring their own dump as on PC; the APK holds no game files.
+Android phones and tablets support a Bluetooth/USB controller and the local [touch modules](../../runtime/touch/README.md).
+Players bring their own dump as on PC; the APK holds no game files.
+
+Local external-library update (2026-12-12): `APK_EXTERNAL_GAME=1` keeps the complete ARM64 game library outside
+the APK. The loader checks the files folder first, then the selected game folder, stages
+the ELF into private storage through a temporary file, and retains the host/library ABI and build-ID checks.
+The external source is retained and copied on each launch. Host tests cover staging failures and both APK modes;
+actual device operation remains unverified.
 
 Status (2026-10-31, branch feat/android-build): the APK builds (x86_64 for the emulator, arm64-v8a for phones), and in
 the Android 15 emulator the game boots, translates its shaders, and quick-hunts into quest 101 with everything drawn

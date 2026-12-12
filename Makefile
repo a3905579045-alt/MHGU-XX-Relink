@@ -41,7 +41,7 @@ RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runti
             runtime/platform/$(PLATFORM).c
 # (simd_int.c / neon.c, helpers of the recompiled code, live in the executable: the game code library imports them,
 # and runtime/interp.c uses them too)
-RT_HDRS  := $(wildcard runtime/*.h) $(if $(ANDROID),$(wildcard runtime/touch/*.h),) $(wildcard runtime/hle/*.h) $(wildcard runtime/net/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) $(wildcard runtime/nvn/*/*.h) third_party/sgsr2/src/sgsr2_glsl.h
+RT_HDRS  := $(wildcard runtime/*.h) $(wildcard runtime/hle/*.h) $(wildcard runtime/net/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) $(wildcard runtime/nvn/*/*.h) third_party/sgsr2/src/sgsr2_glsl.h
 
 # FFmpeg (the game's movies, runtime/hle/movie.c): by default a small static build of a pinned FFmpeg release, made
 # here from its source (downloaded once to third_party/ffmpeg/, checked against FFMPEG_SHA256) with only what the movies
@@ -217,8 +217,6 @@ SHADER_ID := $(shell cat $(SHADER_SRCS) | tr -d '\r' | sha256sum | cut -c1-16)
 # release built before its tag is made.
 VERSION ?= $(shell git describe --tags 2>/dev/null || echo unknown)
 
-TOUCH_OBJ := $(if $(ANDROID),$(O)/rt/touch/controls.o,)
-
 RT_OBJ   = $(patsubst runtime/%.c,$(O)/rt/%.o,$(RT_SRC)) $(RYUSRV_OBJ) $(RT_CXX) $(O)/rt/overlay.o $(O)/rt/settings_panel.o $(O)/rt/binding_view.o $(TOUCH_OBJ) $(IMGUI_OBJ) \
            $(O)/updater/sha256.o $(ICON_RES) $(ENET_OBJ)
 # The Ryujinx LDN server this game can run itself (runtime/net/ryusrv/: C++)
@@ -386,13 +384,9 @@ $(O)/rt/%.o: runtime/%.c $(RT_HDRS)
 $(O)/rt/forge_imgui.o: runtime/forge_imgui_thunks.inc $(IMGUI)/cimgui.h
 $(O)/rt/forge_imgui.o: RTFLAGS += -DCIMGUI_NO_EXPORT -Wno-unused-variable
 
-$(O)/rt/overlay.o: runtime/overlay.cpp runtime/overlay.h runtime/forge.h $(if $(ANDROID),runtime/touch/controls.h,)
+$(O)/rt/overlay.o: runtime/overlay.cpp runtime/overlay.h runtime/forge.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(IMGUIFLAGS) $(if $(filter 1,$(NULL_GPU)),-DMHGU_NULL_BACKEND) -Wall -Iruntime -c $< -o $@
-
-$(O)/rt/touch/controls.o: runtime/touch/controls.cpp runtime/touch/controls.h runtime/hle/input.h
-	@mkdir -p $(dir $@)
-	$(CXX) $(IMGUIFLAGS) -Wall -Iruntime -c $< -o $@
 
 $(O)/rt/settings_panel.o: runtime/settings_panel.cpp runtime/settings_panel.h runtime/modorder.h runtime/config.h runtime/settings_locale.h runtime/settings_icons.h runtime/app_actions.h runtime/overlay.h runtime/net/net.h
 	@mkdir -p $(dir $@)
@@ -401,6 +395,21 @@ $(O)/rt/settings_panel.o: runtime/settings_panel.cpp runtime/settings_panel.h ru
 $(O)/rt/binding_view.o: runtime/binding_view.cpp runtime/binding_view.h runtime/config.h runtime/keymap.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(IMGUIFLAGS) -Wall -Iruntime -c $< -o $@
+
+TOUCH_CPP := virtual_pad pad_preferences layout_editor pad_combo pad_icons
+TOUCH_CPP_OBJ := $(addprefix $(O)/rt/touch/,$(addsuffix .o,$(TOUCH_CPP)))
+$(TOUCH_CPP_OBJ): $(O)/rt/touch/%.o: runtime/touch/%.cpp $(wildcard runtime/touch/*.h) runtime/hle/input.h $(LIB_STAMPS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(IMGUIFLAGS) -Wall -Iruntime -c $< -o $@
+
+$(O)/rt/touch/gestures.o: runtime/touch/gestures.h $(LIB_STAMPS)
+ifneq ($(ANDROID),)
+$(O)/touch-features.id: FORCE
+	@mkdir -p $(O); [ "$$(cat $@ 2>/dev/null)" = '$(TOUCH_FLAGS)' ] || printf '%s\n' '$(TOUCH_FLAGS)' > $@
+$(O)/rt/host_input.o $(O)/rt/touch/android.o: RTFLAGS += $(TOUCH_FLAGS)
+$(O)/rt/overlay.o $(O)/rt/settings_panel.o $(TOUCH_CPP_OBJ): IMGUIFLAGS += $(TOUCH_FLAGS)
+$(O)/rt/host_input.o $(O)/rt/touch/android.o $(O)/rt/overlay.o $(O)/rt/settings_panel.o $(TOUCH_CPP_OBJ): $(O)/touch-features.id $(wildcard runtime/touch/*.h)
+endif
 
 $(O)/imgui/%.o: $(IMGUI)/%.cpp
 	@mkdir -p $(dir $@)
@@ -672,19 +681,29 @@ ifeq ($(PLATFORM),android)
 include android/apk.mk
 endif
 
+.PHONY: test-mobile-touch
+test-mobile-touch: $(O)/rt/touch/gestures.o $(O)/imgui/imgui/imgui.o $(O)/imgui/imgui/imgui_draw.o $(O)/imgui/imgui/imgui_tables.o $(O)/imgui/imgui/imgui_widgets.o $(LIB_STAMPS)
+	@mkdir -p $(O)/settings-test
+	$(CXX) $(IMGUIFLAGS) -std=c++17 -Iruntime $(foreach f,LAYOUT DPAD_SHORTCUT RIGHT_SHORTCUT FLOATING_STICK COMBOS ICONS,-DMHGU_TOUCH_$(f)=1) \
+	    tests/test_mobile_touch.cpp $(addprefix runtime/touch/,$(addsuffix .cpp,$(TOUCH_CPP))) $(filter %.o,$^) $(SDL_LIBS) -lz -o $(O)/settings-test/test-mobile-touch$(if $(filter windows,$(PLATFORM)),.exe)
+	$(if $(ANDROID),@echo "test-mobile-touch: built for Android; run the host target to check the fixtures",cd android/assets && "$(abspath $(O)/settings-test/test-mobile-touch$(if $(filter windows,$(PLATFORM)),.exe))")
+
+.PHONY: test-android-gamelib test-android-apk
+test-android-gamelib: $(LIB_STAMPS)
+	@mkdir -p $(O)/settings-test
+	$(CC) $(RTFLAGS) -c runtime/platform/android_gamelib.c -o $(O)/settings-test/android_gamelib.o
+	$(CXX) $(IMGUIFLAGS) -std=c++17 -Iruntime tests/test_android_gamelib.cpp $(O)/settings-test/android_gamelib.o $(SDL_LIBS) -o $(O)/settings-test/test-android-gamelib$(if $(filter windows,$(PLATFORM)),.exe)
+	$(if $(ANDROID),@echo "test-android-gamelib: built for Android; run it there with a writable directory argument",$(O)/settings-test/test-android-gamelib$(if $(filter windows,$(PLATFORM)),.exe) $(O)/settings-test)
+
+test-android-apk:
+	$(PY) tests/test_android_apk.py
+
 # Exercise real ImGui navigation without a game dump or graphics device.
 .PHONY: test-settings-panel
 test-settings-panel: $(O)/rt/settings_panel.o $(O)/rt/binding_view.o $(O)/rt/actions.o $(O)/rt/modorder.o $(O)/rt/arcmerge.o $(O)/rt/config.o $(O)/rt/config_store.o $(O)/rt/log.o $(O)/imgui/imgui/imgui.o $(O)/imgui/imgui/imgui_draw.o $(O)/imgui/imgui/imgui_tables.o $(O)/imgui/imgui/imgui_widgets.o $(LIB_STAMPS)
 	@mkdir -p $(O)/settings-test
 	$(CXX) $(IMGUIFLAGS) -Iruntime tests/test_settings_panel.cpp $(filter %.o,$^) $(SDL_LIBS) -o $(O)/settings-test/test-settings-panel$(if $(filter windows,$(PLATFORM)),.exe)
 	$(O)/settings-test/test-settings-panel$(if $(filter windows,$(PLATFORM)),.exe)
-
-# On-screen Android controls: button routing, stick, camera gesture and item-bar swipes stay in their own module.
-.PHONY: test-touch-controls
-test-touch-controls: $(O)/rt/touch/controls.o $(O)/imgui/imgui/imgui.o $(O)/imgui/imgui/imgui_draw.o $(O)/imgui/imgui/imgui_tables.o $(O)/imgui/imgui/imgui_widgets.o $(LIB_STAMPS)
-	@mkdir -p $(O)/settings-test
-	$(CXX) $(IMGUIFLAGS) -Iruntime tests/test_touch_controls.cpp $(filter %.o,$^) $(SDL_LIBS) -o $(O)/settings-test/test-touch-controls$(if $(filter windows,$(PLATFORM)),.exe)
-	$(if $(ANDROID),@echo "test-touch-controls: built $(O)/settings-test/test-touch-controls (run it on Android)",$(O)/settings-test/test-touch-controls$(if $(filter windows,$(PLATFORM)),.exe))
 
 # The binding view (runtime/binding_view.cpp) rendered to PNG files by a software rasteriser: obj/binding-preview/*.png
 .PHONY: preview-bindings

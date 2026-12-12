@@ -66,7 +66,7 @@
 - CPU：2009 年及以后的任意 CPU（需要支持 SSE4.2：Intel 第 1 代 Core i3/i5/i7 或更新，AMD FX 或 Ryzen 或更新）
 - GPU：2016 年及以后的任意 GPU（需要支持 Vulkan 1.2），且至少 1GB 显存
 - 内存：4GB
-- Android（实验性）：Android 10 及以上、支持 Vulkan 1.1 的 64 位 ARM 设备，以及一个手柄。参见 [Android](#android)。
+- Android（实验性）：Android 10 及以上、支持 Vulkan 1.1 的 64 位 ARM 设备。参见 [Android](#android)。
 - 怪物猎人 XX 超究极版 1.4.0 版的游戏文件。你可以从你的 Switch 或 Ryujinx 中提取已预先打好更新补丁的文件。
     - （Title ID `0100770008DD8000`，`main` 可执行文件的 build ID 以 `FB08F1D20FD1204F` 开头）
  
@@ -132,7 +132,7 @@
 **Android 版仍处于实验阶段**！你需要：
 
 - 一台搭载 64 位 ARM 处理器、Android 10 及以上、GPU 驱动支持 Vulkan 1.1（FSR 需要 Vulkan 1.2）的手机、平板或 Android TV 设备。建议使用较新的中高端设备（骁龙 865 或更好），内存 6 GB 及以上；NVIDIA Shield TV Pro 2019（3 GB）也能运行，狩猎中约 41-45 fps。
-- 一个手柄（蓝牙或 USB）。没有触屏操作。
+- 可以使用屏幕上的虚拟手柄，也可以连接蓝牙或 USB 手柄。
 - 约 13 GB 的可用存储空间存放游戏文件（应用从其他文件夹复制文件期间需要 26 GB）。
 
 1. 从 [Releases 页面](https://github.com/morerokk/MHGURecomp/releases)下载 `Android-MHGURecomp.<version>.apk`，并在设备上打开它。第一次安装时，Android 会要求你允许浏览器或文件管理器安装应用。
@@ -154,7 +154,7 @@
 
    如果 PC 上看不到 `files` 或 `data` 文件夹，请重启设备后重新连接（或自己创建 `data`）。在 Android 11 及更高版本上，设备自带的文件管理器无法打开 `Android/data`，所以请使用 PC。有 [adb](https://developer.android.com/tools/adb) 的话，也可以在终端里推送：
    `adb push exefs romfs /sdcard/Android/data/io.github.morerokk.mhgurecomp/files/data/`
-4. 连接手柄，开始游戏。
+4. 启动游戏。右上角的齿轮打开设置，设置页签左侧的箭头返回。进入游戏菜单或道具箱后，在空白处滑动可移动选择；狩猎时在屏幕下方中间左右滑动可切换随身道具栏。接上实体手柄会隐藏游戏虚拟按键，齿轮与滑动仍可用。
 
 所有东西都在那个 `files` 文件夹里。其内容与 PC 版的游戏文件夹一致：
 
@@ -162,7 +162,7 @@
 | --- | --- |
 | 游戏文件 | `data/exefs/`、`data/romfs/` |
 | 存档数据 | `save/save_0/` |
-| 设置 | `mhgurecomp.ini`（或游戏内的设置菜单：`Plus`+`Minus`） |
+| 设置 | `mhgurecomp.ini`（点屏幕上的齿轮打开设置） |
 | 日志 | `log.txt` |
 | 模组、金手指 | `mods/`、`cheats/` |
 | 着色器缓存 | `cache/` |

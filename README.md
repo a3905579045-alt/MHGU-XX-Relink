@@ -69,7 +69,7 @@ graphics API are reimplemented on Windows, Linux and Android, with Vulkan for re
 - CPU: Any CPU from 2009 or newer (needs SSE4.2 support: Intel Core i3/i5/i7 1st generation or newer, AMD FX or Ryzen or newer)
 - GPU: Any GPU from 2016 or newer (needs Vulkan 1.2 support), and at least 1GB of VRAM
 - RAM: 4GB
-- Android (experimental): a 64-bit ARM device with Android 10+, Vulkan 1.1 and a controller. See [Android](#android).
+- Android (experimental): a 64-bit ARM device with Android 10+, Vulkan 1.1. See [Android](#android).
 - The game files for Monster Hunter Generations Ultimate, version 1.4.0. You can extract these from your Switch or Ryujinx with patches pre-applied.
     - (Title ID `0100770008DD8000`, the `main` executable's build ID starts with `FB08F1D20FD1204F`)
  
@@ -135,12 +135,19 @@ To import your existing saves from the Switch, put the `system` and `system_back
 
 ### Android
 
+Local external-library builds: `make PLATFORM=android dist VERSION=3.2.1 APK_EXTERNAL_GAME=1` leaves
+`libmhgugame.so` out of the APK. Install the matching APK and put the separately built ARM64
+`libmhgugame.so` in the app's files folder (beside `mhgurecomp.ini`), or in the selected game folder
+(beside `exefs/` and `romfs/`). At launch it is copied into private storage before loading; keep the external
+copy for subsequent launches. `MHGU_GAME_LIB` in `env.txt` can select an explicit path. Update the APK and library
+together, and do not uninstall the app or delete saves to replace them. Only use a trusted library from the same build.
+
 **The Android version is experimental!** You need:
 
 - A phone, tablet or Android TV device with a 64-bit ARM processor, Android 10 or newer, and a GPU driver with Vulkan
   1.1 (FSR needs Vulkan 1.2). Expect a recent mid-range or high-end device (Snapdragon 865 or better) with 6 GB of RAM or
   more; an NVIDIA Shield TV Pro 2019 (3 GB) runs it too, at 41-45 fps in a hunt.
-- A controller (Bluetooth or USB). There are no touch controls.
+- Use the on-screen controls, or connect a Bluetooth or USB controller.
 - About 13 GB of free storage for the game files (26 GB while the app copies them in from another folder).
 
 1. Download `Android-MHGURecomp.<version>.apk` from the
@@ -173,7 +180,10 @@ To import your existing saves from the Switch, put the `system` and `system_back
    yourself). The device's own file manager can't open `Android/data` on Android 11 and newer, so use a PC.
    With [adb](https://developer.android.com/tools/adb) you can push them from a terminal instead:
    `adb push exefs romfs /sdcard/Android/data/io.github.morerokk.mhgurecomp/files/data/`
-4. Connect your controller and start the game.
+4. Start the game. The upper-right gear opens settings; the arrow at the left of the settings tabs goes back.
+   Drag an empty area of a game menu or item box to move its selection. While hunting, swipe left or right in the
+   lower middle of the screen to cycle the item bar. Plugging in a controller hides the virtual game buttons, not
+   the gear or swipes. [Android touch controls](runtime/touch/README.md).
 
 Everything lives in that `files` folder. Its contents match the PC version's game folder:
 
@@ -181,7 +191,7 @@ Everything lives in that `files` folder. Its contents match the PC version's gam
 | --- | --- |
 | Game files | `data/exefs/`, `data/romfs/` |
 | Save data | `save/save_0/` |
-| Settings | `mhgurecomp.ini` (or the in-game settings menu: `Plus`+`Minus`) |
+| Settings | `mhgurecomp.ini` (tap the on-screen gear) |
 | Log | `log.txt` |
 | Mods, cheats | `mods/`, `cheats/` |
 | Shader cache | `cache/` |

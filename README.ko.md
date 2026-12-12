@@ -180,7 +180,7 @@ Switch의 기존 세이브를 가져오려면 `system`과 `system_backup` 파일
 | --- | --- |
 | 게임 파일 | `data/exefs/`, `data/romfs/` |
 | 세이브 데이터 | `save/save_0/` |
-| 설정 | `mhgurecomp.ini` (또는 게임 내 설정 메뉴: `Plus`+`Minus`) |
+| 설정 | `mhgurecomp.ini` (화면의 톱니바퀴 버튼) |
 | 로그 | `log.txt` |
 | 모드, 치트 | `mods/`, `cheats/` |
 | 셰이더 캐시 | `cache/` |

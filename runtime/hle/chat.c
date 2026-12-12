@@ -231,10 +231,12 @@ static void guide_show(Cpu *c);
 
 void chat_init(void) {
     fnhook_set(FN_RECEIVE, hle_register("chat:receive", receive_message));
+#ifndef __ANDROID__  // The extra chat guide is a desktop keyboard shortcut, not a gamepad prompt.
     fnhook_set(FN_GUIDE_SLOT, hle_register("chat:guide_slot", guide_slot));
     fnhook_set(FN_GUIDE_EXTRA, hle_register("chat:guide_extra", guide_extra));
     fnhook_set(FN_GUIDE_SHOW, hle_register("chat:guide_show", guide_show));
     g_label = hle_alloc(160);
+#endif
 }
 
 // (registers kept: chat_tick runs inside the game's input call)
@@ -308,7 +310,9 @@ static void key_prompt_update(Cpu *c) {
 }
 
 void chat_tick(Cpu *c) {
+#ifndef __ANDROID__
     key_prompt_update(c);
+#endif
     if (!atomic_load(&g_composing)) return;
     if (!textinput_active()) {  // (ended under it: the game's keyboard calls (swkbd.c Disappear, Finalize) end any entry;
                                 // the box would stay, and the chat key no longer open one)

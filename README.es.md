@@ -185,7 +185,7 @@ Todo está en esa carpeta `files`. Su contenido es el mismo que la carpeta del j
 | --- | --- |
 | Archivos del juego | `data/exefs/`, `data/romfs/` |
 | Partida guardada | `save/save_0/` |
-| Ajustes | `mhgurecomp.ini` (o el menú de ajustes del juego: `Plus`+`Minus`) |
+| Ajustes | `mhgurecomp.ini` (pulsa el engranaje en pantalla) |
 | Registro | `log.txt` |
 | Mods, trucos | `mods/`, `cheats/` |
 | Caché de shaders | `cache/` |

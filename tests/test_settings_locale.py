@@ -104,7 +104,8 @@ class SettingsLocaleTest(unittest.TestCase):
         self.assertEqual(ko_translations["Default"], "기본값")
         self.assertEqual(ko_translations["Hub"], "집회소")
 
-        source = (ROOT / "runtime/settings_panel.cpp").read_text(encoding="utf-8")
+        source = "\n".join((ROOT / path).read_text(encoding="utf-8") for path in
+                           ("runtime/settings_panel.cpp", "runtime/touch/layout_editor.cpp") if (ROOT / path).is_file())
         source = re.sub(r'//[^\n]*|/\*.*?\*/', '', source, flags=re.S)
         # INI keys looked up in the settings table (ini("Mode"), lo("FPS")...) are not shown
         source = re.sub(r'\b(?:ini|cold|lo|hi)\(' + LITERAL + r'\)', '', source)

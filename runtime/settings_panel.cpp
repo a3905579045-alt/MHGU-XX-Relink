@@ -1,4 +1,17 @@
 #include "settings_panel.h"
+#if MHGU_TOUCH_LAYOUT
+#include "touch/layout_editor.h"
+#endif
+#if MHGU_TOUCH_FLOATING_STICK
+#include "touch/virtual_pad.h"
+#endif
+#if MHGU_TOUCH_COMBOS
+#include "touch/pad_combo.h"
+#endif
+#if MHGU_TOUCH_ICONS
+#include "touch/pad_icons.h"
+#include "touch/pad_geometry.h"
+#endif
 #include "actions.h"
 #include "android_files.h"
 #include "binding_view.h"
@@ -39,7 +52,17 @@
 extern "C" const char *plat_utf8_path(const char *path, char *buf, size_t size);  // (runtime/platform.h)
 
 namespace {
-enum class View { Main, Keyboard, CloseChanges, Exit, Restart, Reset, Move, Conflicts, KeyCapture, Keybinds, Actions, Changelog, OfflineFriends, PadPick };
+enum class View { Main, Keyboard, CloseChanges, Exit, Restart, Reset, Move, Conflicts, KeyCapture, Keybinds, Actions, Changelog, OfflineFriends, PadPick,
+#if MHGU_TOUCH_LAYOUT
+                   TouchLayout,
+#endif
+#if MHGU_TOUCH_COMBOS
+                   TouchCombo, TouchComboName,
+#endif
+#if MHGU_TOUCH_ICONS
+                   TouchIcons,
+#endif
+};
 enum class Command { None, Save };
 struct Row {
     std::string id, title, value;
@@ -107,6 +130,14 @@ struct State {
     int capture_bind = -1;     // the keybind (BIND_*) a key is being chosen for; -1: the chat key, -2 the pause key
     bool capture_add = false;  // the key chosen is that keybind's second, else its only one
     bool capture_from_actions = false;  // the keybind or chat key is being chosen from the Game actions screen (Keys)
+#if MHGU_TOUCH_COMBOS
+    int combo_slot = touch::Combo1;
+    Uint16 combo_draft = 0;
+    char combo_name_draft[touch::combo_name_limit + 1] = {};
+#endif
+#if MHGU_TOUCH_ICONS
+    size_t icon_control = touch::index_of(BTN_A);
+#endif
 } s;
 std::atomic<bool> request_exit, request_back, is_dirty, is_confirming, is_capturing, capture_mouse, capture_wheel,
     capture_pointing, capture_pad, capture_controller;
@@ -1690,23 +1721,31 @@ void action_rows(std::vector<Row> &r) {
                        acts().weapon = 0;
                });
     r.back().help = tr("Simple: one button for what goes together (Confirm also talks in town, Cancel also backs out there), the same bindings underneath. Advanced: every action on its own, and per weapon.");
+#ifndef __ANDROID__
     add_choice(r, "act.device", "Control scheme", a.dev, {tr("Controller"), tr("Keyboard")},
                [](int v) {
                    acts().dev = v;
                    acts().draft.scheme = v == 0 ? ACT_SCHEME_PAD : ACT_SCHEME_KBM;
                });
     r.back().help = tr("Which bindings the list shows and edits: the controller's, or the keyboard and mouse's. They are separate: an action can have both.");
+#endif
     int kind = tab_kind();
     {
         std::vector<std::string> names;
         for (const TabDef &d : tab_defs())
             names.push_back(tr(d.label));
         add_choice(r, "act.tab", "Show", a.tab, names, [](int v) { acts().tab = v; });
+#ifndef __ANDROID__
         r.back().help = tr("What the list and the drawing show: one part of the game at a time. L1 / R1 on a controller go through them. Keys: the keys that are not actions (movement, the item bar, chat).");
+#endif
     }
     if (kind == TAB_HUNT)
         toggle("act.arts", "Hunter Art keys", &p.art_keys,
+#ifdef __ANDROID__
+               "");
+#else
                "On: each Hunter Art has an input of its own (keyboard: 1, 2 and 3 unless rebound below), whatever buttons the game's Control Type gives them; those keep working too. On keyboard and mouse the HUD shows these keys for them, whatever the Control Type.");
+#endif
     if (kind == TAB_HUNT) {
         // the categories OpenTalk is for: a comma list, read off log.txt with Target log on
         char list[160];
@@ -1745,11 +1784,13 @@ void action_rows(std::vector<Row> &r) {
         advanced_rows(r);
     } else
         simple_rows(r);
+#ifndef __ANDROID__
     if (a.dev == 0 && kind == TAB_MENUS) {
         header(r, "act.h.menu", tr("Settings menu"));
         add_bool(r, "menu.chord", "Plus + Minus opens this menu", &s.draft.menu_chord, ini("MenuChord"));
         r.back().help = tr("Pressing Plus and Minus together (Start + Back on a controller) opens this menu. F1 does on a keyboard.");
     }
+#endif
     action(r, "act.reset", tr("Reset game actions"), []() {
         ActProfile &p = acts().draft;
         memset(p.dev, 0, sizeof p.dev);
@@ -2504,7 +2545,9 @@ void mods_rows(std::vector<Row> &r) {
     bool plugins = forge_plugin_titles(names, 1) > 0 || forge_plugins_have(FORGE_IMGUI_RENDER);
     header(r, "mods.forge.header", tr("Forge plugins"));
     action(r, "mods.forge", tr("Open the Forge menu"), []() { forge_requested = true; }, plugins);
+#ifndef __ANDROID__
     r.back().help = tr("The Forge plugins' own settings, over this menu. Cancel (the button that goes back in the game's menus) or Start + Back closes it and comes back here. On a keyboard the Forge menu key (Insert unless changed in Keybinds) opens and closes it.");
+#endif
 }
 // The playback devices plugged in now, by the names [Audio] Device keeps (looked up once a second: the rows are
 // rebuilt every frame). Left out: a name the file couldn't hold or read back.
@@ -2629,6 +2672,72 @@ void dual_screen_rows(std::vector<Row> &r) {
 #endif
 }
 #endif
+#if MHGU_TOUCH_COMBOS
+const char *combo_button_label(int button) {
+    static const char *const directions[] = {"Left", "Up", "Right", "Down"};
+    return tr(button >= BTN_LEFT ? directions[button - BTN_LEFT] : touch::control_name(touch::index_of(button)));
+}
+void combo_slots(std::vector<Row> &r) {
+    header(r, "touch.combos", tr("Virtual button combos"));
+    for (int slot = touch::Combo1; slot >= touch::Combo10; --slot) {
+        const char *id = touch::control_name(touch::index_of(slot));
+        std::string name = touch::combo_name(slot);
+        action(r, "touch.combo." + std::to_string(slot), name == id ? name : id + (": " + name), [slot]() {
+            s.combo_slot = slot;
+            s.combo_draft = touch::combo_mask(slot);
+            push(View::TouchCombo, "touch.combo.save");
+        });
+        const Uint16 mask = touch::combo_mask(slot);
+        for (int i = BTN_A; i <= BTN_DOWN; ++i) if ((mask >> i) & 1) {
+            if (!r.back().value.empty()) r.back().value += " + ";
+            r.back().value += combo_button_label(i);
+        }
+        if (mask) r.back().help = r.back().value;
+        else r.back().value = tr("Off");
+    }
+}
+void combo_rows(std::vector<Row> &r) {
+    auto save_combo = [](Uint16 mask) {
+        if (touch::set_combo_mask(s.combo_slot, mask)) pop();
+        else s.error = tr("Could not save touch settings.");
+    };
+    action(r, "touch.combo.save", tr("Save"), [=]() { save_combo(s.combo_draft); }, touch::valid_combo(s.combo_draft));
+    action(r, "touch.combo.clear", tr("Disable combo"), [=]() { save_combo(0); });
+    action(r, "touch.combo.rename", tr("Rename combo"), []() {
+        SDL_strlcpy(s.combo_name_draft, touch::combo_name(s.combo_slot).c_str(), sizeof s.combo_name_draft);
+        push(View::TouchComboName, "");
+    });
+    action(r, "touch.combo.back", tr("Cancel"), []() { pop(); });
+    for (int i = BTN_A; i <= BTN_DOWN; ++i) {
+        action(r, "touch.combo.key." + std::to_string(i), combo_button_label(i), [i]() { s.combo_draft ^= 1u << i; });
+        r.back().value = tr((s.combo_draft >> i) & 1 ? "On" : "Off");
+    }
+}
+#endif
+#if MHGU_TOUCH_ICONS
+void icon_rows(std::vector<Row> &r) {
+    using namespace touch;
+    std::vector<std::string> names;
+    std::vector<size_t> indices;
+    int selected = 0;
+    for (size_t i = 0; i < count; ++i) if (available(controls[i].action)) {
+        if (i == s.icon_control) selected = (int)indices.size();
+        indices.push_back(i);
+#if MHGU_TOUCH_COMBOS
+        if (is_combo(controls[i].action)) names.push_back(combo_name(controls[i].action));
+        else
+#endif
+            names.emplace_back(tr(control_name(i)));
+    }
+    s.icon_control = indices[selected];
+    add_choice(r, "touch.icon.control", "Virtual button", selected, names, [indices](int i) { s.icon_control = indices[i]; });
+    const bool idle = icon_edit_status() != IconEdit::Picking;
+    action(r, "touch.icon.import", tr("Import PNG icon"), []() { pick_pad_icon(s.icon_control); }, idle);
+    action(r, "touch.icon.reset", tr("Restore default icon"), []() { restore_pad_icon(s.icon_control); }, idle);
+    action(r, "touch.icon.back", tr("Back"), []() { pop(); });
+}
+#endif
+
 std::vector<Row> main_rows() {
     std::vector<Row> r;
     Config &c = s.draft;
@@ -2822,6 +2931,23 @@ std::vector<Row> main_rows() {
         break;
     case 2:
         controller_row(r);
+#if MHGU_TOUCH_LAYOUT
+        action(r, "touch.layout", tr("Virtual button layout"), []() {
+            layout_editor_open();
+            push(View::TouchLayout, "");
+        });
+        r.back().help = tr("Move and resize on-screen buttons. The layout is saved separately.");
+#endif
+#if MHGU_TOUCH_FLOATING_STICK
+        action(r, "touch.floating", tr("Floating left stick"), []() {
+            s.error = virtual_pad_set_floating(!virtual_pad_floating()) ? "" : tr("Could not save touch settings.");
+        });
+        r.back().value = tr(virtual_pad_floating() ? "On" : "Off");
+        r.back().help = tr("Press the lower-left blank area to use the floating stick. Off keeps it fixed.");
+#endif
+#if MHGU_TOUCH_ICONS
+        action(r, "touch.icons", tr("Virtual button icons"), []() { push(View::TouchIcons, "touch.icon.control"); });
+#endif
         add_choice(r, "face", "Face buttons", c.face_buttons, {tr("Position"), tr("Label")},
                    [](int v) { c.face_buttons = v; }, ini("FaceButtons"));
         number(r, "stick.left", "Left stick dead zone (%)", &c.stick_deadzone[0], (int)lo("LeftStickDeadzone"),
@@ -2829,9 +2955,12 @@ std::vector<Row> main_rows() {
         number(r, "stick.right", "Right stick dead zone (%)", &c.stick_deadzone[1], (int)lo("RightStickDeadzone"),
                (int)hi("RightStickDeadzone"), 1, ini("RightStickDeadzone"));
         add_bool(r, "background", "Background input", &c.background_input, ini("BackgroundInput"));
+#ifndef __ANDROID__
         add_bool(r, "kbm.prompts", "Keyboard button prompts", &c.kbm_prompts, ini("KeyboardPrompts"));
+#endif
         add_choice(r, "combo", "Combo input window", c.combo_window, {tr("Lenient"), tr("Strict")},
                    [](int v) { c.combo_window = v; }, ini("ComboInputWindow"));
+#ifndef __ANDROID__
         number(r, "mouse", tr("Mouse sensitivity"), &c.mouse_sensitivity, lo("MouseSensitivity"), hi("MouseSensitivity"), .05f, ini("MouseSensitivity"));
         number(r, "mouse.y", tr("Vertical sensitivity"), &c.mouse_sensitivity_y, lo("MouseSensitivityY"), hi("MouseSensitivityY"), .05f, ini("MouseSensitivityY"));
         add_bool(r, "mouse.invert", "Invert mouse Y", &c.mouse_invert_y, ini("MouseInvertY"));
@@ -2846,8 +2975,12 @@ std::vector<Row> main_rows() {
         r.back().help = tr("Rebind the game itself: every action of a hunt, of the town and of the menus on the controller button, key or mouse button you choose, also per weapon, with the controller or the keyboard drawn beside the list. The keys for moving, the item bar and chat are there too (Keys). Off by default.");
         add_bool(r, "menu.chord", "Plus + Minus opens this menu", &c.menu_chord, ini("MenuChord"));
         r.back().help = tr("Pressing Plus and Minus together (Start + Back on a controller) opens this menu. Turn it off to keep that combination for the game or a cheat, for example when you play with a keyboard and mouse. F1 still opens the menu.");
+#endif
         add_bool(r, "title.back", "Back on the Main Menu asks to quit", &c.title_back_exit, ini("TitleBackExit"));
         r.back().help = tr("Pressing Back on the title screen's Main Menu asks whether to quit the game. Turn it off if a mod swaps the menus' Confirm and Back, so that confirming there no longer asks. Closing the window still asks.");
+#if MHGU_TOUCH_COMBOS
+        combo_slots(r);
+#endif
         break;
     case 3:
         number(r, "port", "Host port (TCP / UDP)", &c.ldn_port, (int)lo("Port"), (int)hi("Port"), 1, ini("Port"));
@@ -3009,10 +3142,12 @@ std::vector<Row> main_rows() {
                    if (!s.floating)
                        s.custom_size = ImVec2(0, 0);
                });
+#ifndef __ANDROID__
         r.back().help =
             tr(s.floating
                    ? "Puts the menu back at the top of the screen, at its usual size."
                    : "Lets the menu go anywhere on the screen: use Move menu, or drag its tabs with the mouse. Its bottom right corner sizes it.");
+#endif
         if (s.floating)
             action(r, "move", tr("Move menu"), []() {
                 auto *w = ImGui::GetCurrentWindow();
@@ -3285,6 +3420,14 @@ std::vector<Row> rows_for_view(bool *open) {
         keybind_rows(r);
     } else if (s.view == View::Actions) {
         action_rows(r);
+#if MHGU_TOUCH_COMBOS
+    } else if (s.view == View::TouchCombo) {
+        combo_rows(r);
+#endif
+#if MHGU_TOUCH_ICONS
+    } else if (s.view == View::TouchIcons) {
+        icon_rows(r);
+#endif
     } else if (s.view == View::Changelog) {
         action(r, "changelog.back", tr("Back"), []() { pop(); });
     } else if (s.view == View::OfflineFriends) {
@@ -3790,6 +3933,12 @@ bool settings_panel_wheel(int notches) {
 void settings_panel_before_frame(bool open) {
     if (!open && !request_exit.load())
         return;
+#if MHGU_TOUCH_LAYOUT
+    if (s.view == View::TouchLayout) return;
+#endif
+#if MHGU_TOUCH_COMBOS
+    if (s.view == View::TouchComboName) return;  // The native text box owns its keys and requests the IME.
+#endif
     const ImGuiKey keys[] = {ImGuiKey_GamepadFaceRight,
                              ImGuiKey_GamepadFaceLeft,
                              ImGuiKey_GamepadFaceUp,
@@ -3834,7 +3983,11 @@ void settings_panel(bool *open) {
         acts().capture = -1;
         acts().capture_row = -1;
         acts().tab = 0;
+#ifdef __ANDROID__
+        acts().dev = 0;
+#else
         acts().dev = acts().saved.scheme == ACT_SCHEME_KBM ? 1 : acts().saved.scheme == ACT_SCHEME_PAD ? 0 : host_input_last_device();
+#endif
         acts().weapon = 0;
         acts().layout = act_layout(&acts().saved);
         s.draft = s.saved = config_editable();
@@ -3856,6 +4009,13 @@ void settings_panel(bool *open) {
     }
     if (request_exit.exchange(false) && s.view != View::Exit)
         push(View::Exit, "dialog.cancel");
+#if MHGU_TOUCH_LAYOUT
+    if (s.view == View::TouchLayout) {
+        if (request_back.exchange(false) || pressed(ImGuiKey_GamepadFaceRight) || pressed(ImGuiKey_Escape) ||
+            layout_editor_draw(s.draft.language)) pop();
+        return;
+    }
+#endif
     Config before = s.draft;
     ImGuiViewport *vp = ImGui::GetMainViewport();
     float scale = s.draft.menu_scale / 100.f;
@@ -3996,8 +4156,10 @@ void settings_panel(bool *open) {
                 look.game ? look.header : ImGui::GetColorU32(ImGuiCol_WindowBg) | IM_COL32_A_MASK, std::max(0.f, window->WindowRounding - border),
                 scrollbar ? ImDrawFlags_RoundCornersTopLeft : ImDrawFlags_RoundCornersTop);
         }
+#ifndef __ANDROID__
         SettingsIcons::draw(header, ImVec2(tabs_start.x, tabs_start.y + (header_height - fw) * .5f), fw,
                             s.draft.button_icons, SettingsIcons::Left, 0);
+#endif
         SettingsIcons::draw(
             header, ImVec2(tabs_start.x + avail - fw * 1.5f, tabs_start.y + (header_height - fw) * .5f), fw,
             s.draft.button_icons, SettingsIcons::Right, 0);
@@ -4039,6 +4201,14 @@ void settings_panel(bool *open) {
             ImGui::PopStyleColor(2);
             ImGui::PopID();
         }
+#ifdef __ANDROID__
+        ImGui::SetCursorScreenPos(tabs_start);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        if (ImGui::ArrowButtonEx("##TouchBack", ImGuiDir_Left, ImVec2(gutter * .85f, header_height)))
+            request_back.store(true);
+        ImGui::PopItemFlag();
+        ImGui::SetItemTooltip("%s", tr("Back"));
+#endif
         if (look.bar) {  // (Gold: a rule under the tabs, gold at the sides and fading out in the middle)
             float y = tabs_start.y + header_height + ImGui::GetStyle().ItemSpacing.y * .5f;
             float mid = (window->InnerRect.Min.x + window->InnerRect.Max.x) * .5f;
@@ -4057,9 +4227,20 @@ void settings_panel(bool *open) {
         clipped_body = true;
     } else {
         std::string title = s.view == View::Keyboard ? s.keyboard.title
+#if MHGU_TOUCH_COMBOS
+                            : s.view == View::TouchCombo ? fmt("Edit combo %s", touch::control_name(touch::index_of(s.combo_slot)))
+                            : s.view == View::TouchComboName ? tr("Rename combo")
+#endif
+#if MHGU_TOUCH_ICONS
+                            : s.view == View::TouchIcons ? tr("Virtual button icons")
+#endif
                             : s.view == View::KeyCapture && acts().capture >= 0
+#ifdef __ANDROID__
+                                ? fmt("Press a controller button for: %s",
+#else
                                 ? fmt(acts().dev == 0 ? "Press a controller button for: %s (Esc or wait: cancel)"
                                                       : "Press a key or mouse button for: %s (Esc: cancel)",
+#endif
                                       tr(acts().capture_row >= 0 ? act_row(acts().capture_row)->label : act_label(acts().capture)))
                             : s.view == View::Actions ? fmt("Game actions: %s", scheme_name(acts().dev))
                             : s.view == View::Changelog ? fmt("What's new in %s", MHGU_VERSION)
@@ -4071,7 +4252,11 @@ void settings_panel(bool *open) {
                                      : s.view == View::Move       ? "Move menu"
                                      : s.view == View::Conflicts  ? "Mod conflicts"
                                      : s.view == View::OfflineFriends ? "Offline friends"
+#ifdef __ANDROID__
+                                     : s.view == View::PadPick ? "Controller"
+#else
                                      : s.view == View::PadPick ? "Press a button on the controller this window should use (Esc: cancel)"
+#endif
                                      : s.view == View::Keybinds   ? "Keybinds"
                                      : s.view == View::KeyCapture && s.capture_bind == CAPTURE_PAUSE
                                          ? "Press the key for Pause/Suspend (Esc: cancel)"
@@ -4080,6 +4265,32 @@ void settings_panel(bool *open) {
                                      : s.view == View::KeyCapture ? "Press the key for chat (Esc: cancel)"
                                                                   : "Unsaved changes");
         ImGui::TextWrapped("%s", title.c_str());
+#if MHGU_TOUCH_COMBOS
+        if (s.view == View::TouchCombo) ImGui::TextWrapped("%s", tr("Choose at least two buttons to press together."));
+        if (s.view == View::TouchComboName) {
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            const char *hint = touch::control_name(touch::index_of(s.combo_slot));
+            ImGui::InputTextWithHint("##combo-name", hint, s.combo_name_draft, sizeof s.combo_name_draft,
+                                     ImGuiInputTextFlags_AutoSelectAll);
+            bool save_name = ImGui::Button(tr("Save"));
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Cancel"))) pop();
+            else if (save_name) {
+                if (touch::set_combo_name(s.combo_slot, s.combo_name_draft)) pop();
+                else s.error = tr("Could not save touch settings.");
+            }
+        }
+#endif
+#if MHGU_TOUCH_ICONS
+        if (s.view == View::TouchIcons) {
+            switch (touch::icon_edit_status()) {
+            case touch::IconEdit::Picking: ImGui::TextWrapped("%s", tr("Waiting for the file picker…")); break;
+            case touch::IconEdit::Saved: ImGui::TextWrapped("%s", tr("Icon saved. Close and reopen the app to apply it.")); break;
+            case touch::IconEdit::Failed: ImGui::TextWrapped("%s", tr("Could not change the icon. The old icon was kept.")); break;
+            default: ImGui::TextWrapped("%s", tr("Use a PNG up to 512 x 512 and 2 MiB. Transparency preserves the shape.")); break;
+            }
+        }
+#endif
     }
     if (s.view == View::Changelog)  // (the room under the title the window has, less the Back row's)
         changelog_box(vp->WorkSize.y - 2 * margin - ImGui::GetCursorPosY() - ImGui::GetFontSize() * 4);
@@ -4147,6 +4358,16 @@ void settings_panel(bool *open) {
         focus("move.accept");
     else
         navigate(s.dropdown.open ? options : rows, s.dropdown.open);
+#if MHGU_TOUCH_GESTURES
+    const ImGuiIO &touch = ImGui::GetIO();
+    const ImVec2 start = touch.MouseClickedPos[ImGuiMouseButton_Left];
+    if (touch.MouseSource == ImGuiMouseSource_TouchScreen && !s.dragging && !s.dropdown.open && window->ScrollbarY &&
+        window->ClipRect.Contains(start) && ImGui::IsMouseDragging(ImGuiMouseButton_Left, ImGui::GetFontSize() * .55f) &&
+        std::abs(touch.MousePos.y - start.y) > std::abs(touch.MousePos.x - start.x)) {
+        if (GImGui->ActiveIdWindow == window) ImGui::ClearActiveID();  // Don't activate a row at the end of a swipe.
+        ImGui::SetScrollY(window, window->Scroll.y - touch.MouseDelta.y);
+    }
+#endif
     draw_rows(rows);
     float help_wrap = window->InnerRect.GetWidth() - 2 * ImGui::GetStyle().WindowPadding.x;
     std::string help;

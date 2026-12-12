@@ -46,8 +46,8 @@
 #include "settings_panel.h"
 #include "rt.h"
 #include "textinput.h"
-#ifdef __ANDROID__
-#include "touch/controls.h"
+#if MHGU_TOUCH_PAD || MHGU_TOUCH_GESTURES
+#include "touch/android.h"
 #endif
 
 #define B(x) (1ull << (x))
@@ -1103,6 +1103,9 @@ static bool touch_mouse(const SDL_Event *e) {
     return e->type == SDL_EVENT_MOUSE_MOTION && e->motion.which == SDL_TOUCH_MOUSEID;
 }
 void host_input_event(const SDL_Event *e) {
+#if MHGU_TOUCH_PAD || MHGU_TOUCH_GESTURES
+    if (android_touch_event(e, pad != NULL)) return;
+#endif
     bool touch = touch_mouse(e), mouse_on = config_live_mouse_input();
     if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         pad_pressed(e->gbutton.which);
@@ -1135,10 +1138,6 @@ void host_input_event(const SDL_Event *e) {
     }
     mods_mouse_event(e);  // (the mouse for mods: every event, whoever takes it)
     mods_key_event(e);
-#ifdef __ANDROID__
-    // Touch controls own finger events only when no controller or overlay menu is active.
-    if (!overlay_menu_open() && !pad && touch_controls_event(e, true)) return;
-#endif
     if (overlay_event(e)) return;  // (Forge's menu open: keyboard and mouse are its)
     if (chat_mouse(e)) return;  // (typing a line of chat: the mouse drags its box)
     if (textinput_event(e)) return;  // (typing into a text entry: not controller buttons)
@@ -1259,7 +1258,7 @@ void host_input_mouse_status(void) {
     else LOG("[mouse] no menu for the pointer (slider %d), pointer mode %d\n", menuptr_slider_open(), menu_ptr);
 }
 
-static void mouse_update(int *rx, int *ry, bool touch_motion) {
+static void mouse_update(int *rx, int *ry) {
     // (Forge's menu, the chat box, a mod's free pointer: the pointer is theirs)
     // A click captures the mouse anywhere and Esc lets it go (MouseCapture = Click, the default). With MouseCapture = Hunt
     // it is also captured by itself while the hunt camera is the mouse's, and let go again when that camera stops (the
@@ -1312,11 +1311,15 @@ static void mouse_update(int *rx, int *ry, bool touch_motion) {
     // The pointer is shown while the chat box can be dragged, a mod has the mouse free or the menu's pointer is in use
     // (and Forge's menu shows its own: runtime/overlay.cpp). Otherwise a menu with the pointer hides it, windowed too (a
     // controller's menu shows none until the mouse moves), and full screen hides it everywhere (runtime/ui.c).
+#ifdef __ANDROID__
+    if (SDL_CursorVisible()) SDL_HideCursor();
+#else
     bool show = chat_active() || host_input_mouse_free() || (menu_ptr && menu_ptr_live);
     if (w) {
         bool visible = show || overlay_menu_open() || (!menu_ptr && !(SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN));
         if (visible != SDL_CursorVisible()) visible ? SDL_ShowCursor() : SDL_HideCursor();
     }
+#endif
     static uint64_t last;
     static float vx, vy;  // the speed, smoothed: counts a second
     uint64_t now = plat_now_ns();
@@ -1339,7 +1342,7 @@ static void mouse_update(int *rx, int *ry, bool touch_motion) {
         vx += (mouse_dx / dt - vx) * a, vy += (mouse_dy / dt - vy) * a;
     }
     mouse_dx = mouse_dy = 0;
-    if (!mouse_captured && now >= test_until && !touch_motion) vx = vy = 0;  // (touch drag needs no OS mouse capture)
+    if (!mouse_captured && now >= test_until) vx = vy = 0;  // (let go while moving: the stick stops at once)
     float s = config_live_mouse_sensitivity() / MOUSE_FULL_SPEED;
     float x = vx * s, y = -vy * s;  // (the mouse's y is down, the stick's up)
     float m = sqrtf(x * x + y * y);
@@ -1537,7 +1540,13 @@ static int pad_capture_poll(bool capturing) {
 }
 
 // For the settings menu's Game actions screen: which scheme to show first, and what Tier 0 reads for a Switch button
-int host_input_last_device(void) { return g_last_dev >= 0 ? g_last_dev : pad ? 0 : 1; }
+int host_input_last_device(void) {
+#ifdef __ANDROID__
+    return 0;  // Always show controller glyphs, including when the Android keyboard is used for text.
+#else
+    return g_last_dev >= 0 ? g_last_dev : pad ? 0 : 1;
+#endif
+}
 int host_input_sw_sources(int btn, int dev, int *out, int max) { return act_sw_sources(NULL, btn, dev, out, max); }
 // The inputs that are down right now, for the settings menu's drawing of the controller or the keyboard (it lights them):
 // SDL scancodes, KEY_MOUSE + button, the wheel while a notch is a press, and ACT_PAD + the controller's buttons
@@ -1635,27 +1644,7 @@ void host_input_update(void) {
     int k = bind_held(BIND_WALK, true) ? 16000 : 32767;
     if (kx && ky) k = k * 7071 / 10000;  // diagonals: same length as straight
     lx += kx * k, ly += ky * k;
-#ifdef __ANDROID__
-    touch_controls_set_active(!pad && !overlay_menu_open());
-    uint64_t touch_buttons = 0;
-    int32_t touch_lx = 0, touch_ly = 0;
-    touch_controls_input(&touch_buttons, &touch_lx, &touch_ly);
-    stick_deadzone(&touch_lx, &touch_ly, config_live_stick_deadzone(0));
-    b |= touch_buttons;
-    lx += touch_lx; ly += touch_ly;
-    float touch_dx = 0, touch_dy = 0;
-    bool touch_motion = touch_controls_take_camera_delta(&touch_dx, &touch_dy);
-    mouse_dx += touch_dx; mouse_dy += touch_dy;
-    mouse_update(&rx, &ry, touch_motion);
-    int touch_scroll = touch_controls_take_item_scroll();
-    if (touch_scroll) itembar_scroll(touch_scroll);
-    if (touch_controls_take_settings_request()) {
-        touch_controls_set_active(false);
-        overlay_toggle_settings();
-    }
-#else
-    mouse_update(&rx, &ry, false);
-#endif
+    mouse_update(&rx, &ry);
 
     if (pad) {
         static const struct { SDL_GamepadButton sdl; int btn; } pad_buttons[] = {
@@ -1741,7 +1730,14 @@ void host_input_update(void) {
         if (st->stick == 1) rx = st->x, ry = st->y;
     }
     if (menu_a_hold) b |= B(BTN_A), script_b |= B(BTN_A);  // (a menu's left click held: no key behind it, as a press)
+#if MHGU_TOUCH_PAD || MHGU_TOUCH_GESTURES
+    int touch_sticks[4] = {0};
+    Uint64 touch_buttons = android_touch_sample(pad != NULL, touch_sticks);
+    b |= touch_buttons, script_b |= touch_buttons;
+    lx += touch_sticks[0], ly += touch_sticks[1], rx += touch_sticks[2], ry += touch_sticks[3];
+#endif
 
+#ifndef __ANDROID__
     // A controller can reach host settings without needing a keyboard.
     static bool settings_chord;
     bool chord = config_menu_chord() && (b & (B(BTN_PLUS) | B(BTN_MINUS))) == (B(BTN_PLUS) | B(BTN_MINUS));
@@ -1752,6 +1748,7 @@ void host_input_update(void) {
         if (!(b & (B(BTN_PLUS) | B(BTN_MINUS)))) settings_chord = false;
         b &= ~(B(BTN_PLUS) | B(BTN_MINUS));
     }
+#endif
     static bool menu, menu_face_release;
     if (overlay_menu_open() != menu) {
         if (menu) menu_face_release = true;

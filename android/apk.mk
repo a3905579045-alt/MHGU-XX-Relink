@@ -17,9 +17,11 @@ TARGET_API  := $(patsubst android-%,%,$(notdir $(patsubst %/,%,$(dir $(ANDROID_J
 ADB         := $(ANDROID_SDK)/platform-tools/adb
 APK         := $(B)/mhgurecomp.apk
 APK_O       := obj-android/apk
+APK_EXTERNAL_GAME ?= 0  # 1: deliver libmhgugame.so separately; the runtime stages it from the files/game folder
 JAVA_SRC    := $(SDL3_DIR)/src/android-project/app/src/main/java/org/libsdl/app
 APP_JAVA    := $(wildcard android/java/io/github/morerokk/mhgurecomp/*.java)  # (the app's own: the import)
 APP_RES     := $(wildcard android/res/*/*)  # (the Android TV home screen's banner, the launcher icon)
+TOUCH_ASSETS := $(if $(filter 1,$(TOUCH_PAD)),$(wildcard android/assets/touch/amber/*.png))
 DEBUG_KEY   := $(HOME)/.android/debug.keystore
 # The release key: every release must be signed with the same one, or Android refuses it as an update, and players
 # would have to uninstall first (losing the app's folder: their game files and saves). Made once, by make release-key,
@@ -33,7 +35,7 @@ APK_VERSION_CODE := $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
 # (the .bat tools of the SDK need the JDK, found through JAVA_HOME; on Linux and macOS they are shell scripts)
 BAT         := $(if $(wildcard $(BUILD_TOOLS)/d8.bat),.bat)
 SDK_ENV     := JAVA_HOME="$(call win_path,$(JDK))" PATH="$(JDK)/bin:$$PATH"
-APK_DEPS     = android/AndroidManifest.xml $(APP_RES) $(APK_O)/classes.dex $(EXE) $(if $(GEN_SRC),$(GAMELIB)) $(SDL_DEPS) \
+APK_DEPS     = android/AndroidManifest.xml $(APP_RES) $(APK_O)/external-game.id $(TOUCH_ASSETS) $(if $(TOUCH_ASSETS),android/assets/touch/amber) $(APK_O)/classes.dex $(EXE) $(if $(GEN_SRC),$(GAMELIB)) $(SDL_DEPS) \
                android/apk.py extras/pipelines.list $(addprefix extras/,$(CJK_FONTS)) $(LICENSE_TXT) $(BONUS)
 DEBUG_SIGN   = --ks "$(call win_path,$(DEBUG_KEY))" --ks-pass pass:android --key-pass pass:android
 # (no --key-pass: the keystore's; apksigner would read a second line of the same file for it. No v4 signature: it only
@@ -48,19 +50,23 @@ define pack_apk
 cp $(SDL_DEPS) $(B)/lib/$(ABI)/
 rm -rf $(APK_O)/assets && mkdir -p $(APK_O)/assets/bonus && cp extras/pipelines.list $(addprefix extras/,$(CJK_FONTS)) \
     $(APK_O)/assets/ && cp -r $(B)/licenses $(APK_O)/assets/ $(if $(BONUS),&& cp "$(BONUS)" $(APK_O)/assets/bonus/system)
+$(if $(TOUCH_ASSETS),mkdir -p $(APK_O)/assets/touch/amber && cp $(TOUCH_ASSETS) $(APK_O)/assets/touch/amber/)
 "$(BUILD_TOOLS)/aapt2" compile --dir android/res -o $(APK_O)/res.zip
 "$(BUILD_TOOLS)/aapt2" link -o $(APK_O)/base.apk --manifest android/AndroidManifest.xml -I "$(call win_path,$(ANDROID_JAR))" \
     -A $(APK_O)/assets $(APK_O)/res.zip --min-sdk-version $(API) --target-sdk-version $(TARGET_API) \
     --version-code $(APK_VERSION_CODE) --version-name $(VERSION)
 rm -rf $(APK_O)/lib && for a in $(2); do mkdir -p $(APK_O)/lib/$$a; \
     for f in $(B)/lib/$$a/*.so; do "$(LLVM)/llvm-strip" --strip-debug -o $(APK_O)/lib/$$a/$$(basename $$f) $$f || exit 1; done; done
-$(PY) android/apk.py $(APK_O)/base.apk $(APK_O)/unaligned.apk $(APK_O)/classes.dex $(APK_O)/lib
+$(PY) android/apk.py $(APK_O)/base.apk $(APK_O)/unaligned.apk $(APK_O)/classes.dex $(APK_O)/lib $(if $(filter 1,$(APK_EXTERNAL_GAME)),--external-game)
 "$(BUILD_TOOLS)/zipalign" -f -P 16 4 $(APK_O)/unaligned.apk $(APK_O)/aligned.apk
 $(SDK_ENV) "$(BUILD_TOOLS)/apksigner$(BAT)" sign $(3) --out $(1) $(APK_O)/aligned.apk
 @echo "apk: $(1) ($$(du -h $(1) | cut -f1), ABIs: $(2))"
 endef
 
 apk: $(APK)
+
+$(APK_O)/external-game.id: FORCE
+	@mkdir -p $(APK_O); [ "$$(cat $@ 2>/dev/null)" = '$(APK_EXTERNAL_GAME)' ] || echo '$(APK_EXTERNAL_GAME)' > $@
 
 $(APK_O)/classes.dex: $(SDL3_DIR)/.built $(APP_JAVA)
 	rm -rf $(APK_O)/classes $(APK_O)/dex && mkdir -p $(APK_O)/classes $(APK_O)/dex

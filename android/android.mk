@@ -33,6 +33,42 @@ OSFLAGS   :=
 # (GENFLAGS is in GAMELIB_ID: libmain.so and libmhgugame.so change together)
 GENFLAGS  := $(GENFLAGS) -fPIC
 RT_SRC    += runtime/platform/linux.c
+RT_SRC    += runtime/platform/android_gamelib.c
+
+TOUCH_PAD            ?= 1
+TOUCH_GESTURES       ?= 1
+TOUCH_LAYOUT         ?= 1
+TOUCH_DPAD_SHORTCUT  ?= 1
+# Accept the previous name for the same shortcut slot.
+TOUCH_RIGHT_SHORTCUT ?= $(or $(TOUCH_LEFT_SHORTCUT),1)
+TOUCH_FLOATING_STICK ?= 1
+TOUCH_COMBOS         ?= 1
+TOUCH_ICONS          ?= 1
+TOUCH_PREFS := TOUCH_LAYOUT TOUCH_DPAD_SHORTCUT TOUCH_RIGHT_SHORTCUT TOUCH_FLOATING_STICK
+TOUCH_EXTENSIONS := $(TOUCH_PREFS) TOUCH_COMBOS TOUCH_ICONS
+TOUCH_EXTRA_FLAGS := $(if $(filter 1,$(TOUCH_PAD)),$(foreach f,$(TOUCH_EXTENSIONS),$(if $(filter 1,$($(f))),-DMHGU_$(f)=1)))
+TOUCH_FLAGS := $(strip $(if $(filter 1,$(TOUCH_PAD)),-DMHGU_TOUCH_PAD=1) $(if $(filter 1,$(TOUCH_GESTURES)),-DMHGU_TOUCH_GESTURES=1) $(TOUCH_EXTRA_FLAGS))
+ifneq ($(TOUCH_FLAGS),)
+RT_SRC    += runtime/touch/android.c
+endif
+ifeq ($(TOUCH_GESTURES),1)
+RT_SRC    += runtime/touch/gestures.c
+endif
+ifeq ($(TOUCH_PAD),1)
+TOUCH_OBJ := $(O)/rt/touch/virtual_pad.o
+ifneq ($(filter 1,$(foreach f,$(TOUCH_PREFS),$($(f)))),)
+TOUCH_OBJ += $(O)/rt/touch/pad_preferences.o
+endif
+ifeq ($(TOUCH_LAYOUT),1)
+TOUCH_OBJ += $(O)/rt/touch/layout_editor.o
+endif
+ifeq ($(TOUCH_COMBOS),1)
+TOUCH_OBJ += $(O)/rt/touch/pad_combo.o
+endif
+ifeq ($(TOUCH_ICONS),1)
+TOUCH_OBJ += $(O)/rt/touch/pad_icons.o
+endif
+endif
 # (the main Makefile's GLIBC_CHECK is Linux's; nothing to check against bionic)
 
 # SDL3 as a shared library, as SDL's Java activity expects (System.loadLibrary("SDL3")), from the same release as the

@@ -506,16 +506,22 @@ uint32_t input_view_weapon_held(uint32_t pl, uint32_t held) {
     return (held & ~(g_kc_real | ACT_VBIT_WEAPON_R)) | (held & ACT_VBIT_WEAPON_R ? g_kc_real : 0);
 }
 
+#ifndef __ANDROID__
 static void log_line(const char *line) { LOG("%s\n", line); }
+#endif
 
 void input_view_init(void) {
+#ifndef __ANDROID__
     char path[1100];
     config_path(path, sizeof path);
     act_set_log(log_line);
     act_init(path);
-    // (and the hunt's pause menu handler: the mouse is free while that menu is open, host_input.c mouse_update)
+#endif
+    // Touch gestures and camera capture still need to see the hunt's pause menu.
     fnhook_set_outer(FN_HUNT_MENU, hle_register("inputview:hunt_menu", hunt_menu_seen));
+#ifndef __ANDROID__
     input_view_apply();
+#endif
 }
 
 // Hooks the game the first time the layer is on: at startup with [Actions] Enable=1, or when the settings menu turns it

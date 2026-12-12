@@ -16,6 +16,10 @@
 #endif
 
 #include "rt.h"
+#ifdef __ANDROID__
+#include <SDL3/SDL.h>
+#include "android_files.h"
+#endif
 
 static const GameLibTables *g_tables;
 
@@ -174,23 +178,53 @@ bool gamelib_load(char *why, size_t why_size) {
     if (g_tables) return true;
     char path[1100];
     const char *env = getenv("MHGU_GAME_LIB");
+#ifdef __ANDROID__
+    char source[1100];
+    if (env && *env) {
+        int n = env[0] == '/' ? snprintf(source, sizeof source, "%s", env)
+                             : snprintf(source, sizeof source, "%s/%s", android_home(), env);
+        if (n >= (int)sizeof source) {
+            snprintf(why, why_size, "MHGU_GAME_LIB path is too long");
+            return false;
+        }
+    } else {
+        snprintf(source, sizeof source, "%s/%s", android_home(), GAMELIB_NAME);
+        if (access(source, F_OK)) {
+            int n = g_game_dir[0] == '/'
+                ? snprintf(source, sizeof source, "%s/%s", g_game_dir, GAMELIB_NAME)
+                : snprintf(source, sizeof source, "%s/%s/%s", android_home(), g_game_dir, GAMELIB_NAME);
+            if (n >= (int)sizeof source) {
+                snprintf(why, why_size, "Game folder path is too long");
+                return false;
+            }
+            if (access(source, F_OK)) source[0] = 0;
+        }
+    }
+    if (source[0]) {
+        const char *internal = SDL_GetAndroidInternalStoragePath();
+        if (!internal || snprintf(path, sizeof path, "%s/%s", internal, GAMELIB_NAME) >= (int)sizeof path) {
+            snprintf(why, why_size, "Can't find the app's private game library directory");
+            return false;
+        }
+        // shortcut: copy on every launch; add a content-checked cache only if startup cost warrants it.
+        if (!android_gamelib_stage(source, path, why, why_size)) return false;
+        LOG("[gamelib] external library %s -> %s\n", source, path);
+    } else {
+        snprintf(path, sizeof path, "%s", GAMELIB_NAME);  // retain compatibility with bundled builds
+    }
+#else
     if (env && *env) {
         snprintf(path, sizeof path, "%s", env);
     } else {
-#ifdef __ANDROID__
-        snprintf(path, sizeof path, "%s", GAMELIB_NAME);  // (by name: the app's own libraries are on its linker's path)
-#else
         char exe[1024];
         if (!plat_exe_path(exe, sizeof exe)) exe[0] = 0;
         char *slash = strrchr(exe, '/'), *bs = strrchr(exe, '\\');
         if (bs > slash) slash = bs;
         if (slash) slash[1] = 0; else exe[0] = 0;
         snprintf(path, sizeof path, "%s%s", exe, GAMELIB_NAME);
-#endif
     }
-#ifndef __ANDROID__  // (Android: in the APK, which the system checked when it installed it)
-    check_file(path);
 #endif
+    check_file(path);
 #ifdef _WIN32
     HMODULE h = LoadLibraryA(path);
     if (!h) { snprintf(why, why_size, "can't load %s (error %lu): run `make gen` and `make` first", path, GetLastError()); return false; }
@@ -200,7 +234,15 @@ bool gamelib_load(char *why, size_t why_size) {
     g_gamelib_loading = path;
     void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     g_gamelib_loading = NULL;
-    if (!h) { snprintf(why, why_size, "%s", dlerror()); return false; }
+    if (!h) {
+#ifdef __ANDROID__
+        snprintf(why, why_size, "%s. Put the matching %s in %s (or the selected game folder), then restart.",
+                 dlerror(), GAMELIB_NAME, android_home());
+#else
+        snprintf(why, why_size, "%s", dlerror());
+#endif
+        return false;
+    }
     check_cpu(path, (const uint32_t *)dlsym(h, GAMELIB_CPU_NEEDS));
     GameLibEntry entry = (GameLibEntry)dlsym(h, GAMELIB_ENTRY);
 #endif
