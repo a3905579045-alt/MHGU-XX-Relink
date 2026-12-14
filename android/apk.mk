@@ -8,16 +8,14 @@
 #   make PLATFORM=android dist VERSION=0.13.0   the release: dist/Android-MHGURecomp.<version>.apk, arm64-v8a only,
 #                                                 signed with the release key (on Windows, make dist does this too)
 #   make PLATFORM=android release-key           that key, once ever (below)
-# The assets are what a PC release has beside the exe: pipelines.list, licenses/ and bonus/system (BONUS), which the
-# app copies into its folder (runtime/platform/android.c), and the menus' CJK font (Chinese, Korean, symbols), which
-# the overlay reads from the APK as it is (runtime/overlay.cpp).
+# Only private builds can include the player's game library or bonus save.
 BUILD_TOOLS := $(lastword $(sort $(wildcard $(ANDROID_SDK)/build-tools/*)))
 ANDROID_JAR := $(lastword $(sort $(wildcard $(ANDROID_SDK)/platforms/android-*/android.jar)))
 TARGET_API  := $(patsubst android-%,%,$(notdir $(patsubst %/,%,$(dir $(ANDROID_JAR)))))
 ADB         := $(ANDROID_SDK)/platform-tools/adb
 APK         := $(B)/mhgurecomp.apk
 APK_O       := obj-android/apk
-APK_EXTERNAL_GAME ?= 0  # 1: deliver libmhgugame.so separately; the runtime stages it from the files/game folder
+APK_EXTERNAL_GAME ?= 0  # 1: load the player's own libmhgugame.so from the files/game folder
 JAVA_SRC    := $(SDL3_DIR)/src/android-project/app/src/main/java/org/libsdl/app
 APP_JAVA    := $(wildcard android/java/io/github/morerokk/mhgurecomp/*.java)  # (the app's own: the import)
 APP_RES     := $(wildcard android/res/*/*)  # (the Android TV home screen's banner, the launcher icon)
@@ -35,8 +33,8 @@ APK_VERSION_CODE := $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
 # (the .bat tools of the SDK need the JDK, found through JAVA_HOME; on Linux and macOS they are shell scripts)
 BAT         := $(if $(wildcard $(BUILD_TOOLS)/d8.bat),.bat)
 SDK_ENV     := JAVA_HOME="$(call win_path,$(JDK))" PATH="$(JDK)/bin:$$PATH"
-APK_DEPS     = android/AndroidManifest.xml $(APP_RES) $(APK_O)/external-game.id $(TOUCH_ASSETS) $(if $(TOUCH_ASSETS),android/assets/touch/amber) $(APK_O)/classes.dex $(EXE) $(if $(GEN_SRC),$(GAMELIB)) $(SDL_DEPS) \
-               android/apk.py extras/pipelines.list $(addprefix extras/,$(CJK_FONTS)) $(LICENSE_TXT) $(BONUS)
+APK_DEPS     = android/AndroidManifest.xml $(APP_RES) $(TOUCH_ASSETS) $(if $(TOUCH_ASSETS),android/assets/touch/amber) $(APK_O)/classes.dex $(EXE) $(if $(GEN_SRC),$(GAMELIB)) $(SDL_DEPS) \
+               android/apk.py extras/pipelines.list $(addprefix extras/,$(CJK_FONTS)) $(LICENSE_TXT)
 DEBUG_SIGN   = --ks "$(call win_path,$(DEBUG_KEY))" --ks-pass pass:android --key-pass pass:android
 # (no --key-pass: the keystore's; apksigner would read a second line of the same file for it. No v4 signature: it only
 # serves adb's incremental install, and would leave an .idsig file beside the APK in dist/)
@@ -48,8 +46,8 @@ DIST_APK     = $(DIST)/Android-MHGURecomp.$(VERSION).apk
 define pack_apk
 @mkdir -p $(B)/lib/$(ABI) $(APK_O) $(dir $(1))
 cp $(SDL_DEPS) $(B)/lib/$(ABI)/
-rm -rf $(APK_O)/assets && mkdir -p $(APK_O)/assets/bonus && cp extras/pipelines.list $(addprefix extras/,$(CJK_FONTS)) \
-    $(APK_O)/assets/ && cp -r $(B)/licenses $(APK_O)/assets/ $(if $(BONUS),&& cp "$(BONUS)" $(APK_O)/assets/bonus/system)
+rm -rf $(APK_O)/assets && mkdir -p $(APK_O)/assets/bonus $(APK_O)/assets/licenses && cp extras/pipelines.list $(addprefix extras/,$(CJK_FONTS)) \
+    $(APK_O)/assets/ && cp $(LICENSE_TXT) $(APK_O)/assets/licenses/ $(if $(BONUS),&& cp "$(BONUS)" $(APK_O)/assets/bonus/system)
 $(if $(TOUCH_ASSETS),mkdir -p $(APK_O)/assets/touch/amber && cp $(TOUCH_ASSETS) $(APK_O)/assets/touch/amber/)
 "$(BUILD_TOOLS)/aapt2" compile --dir android/res -o $(APK_O)/res.zip
 "$(BUILD_TOOLS)/aapt2" link -o $(APK_O)/base.apk --manifest android/AndroidManifest.xml -I "$(call win_path,$(ANDROID_JAR))" \
@@ -64,6 +62,10 @@ $(SDK_ENV) "$(BUILD_TOOLS)/apksigner$(BAT)" sign $(3) --out $(1) $(APK_O)/aligne
 endef
 
 apk: $(APK)
+
+$(B)/licenses/Android.txt: $(NDK)/NOTICE $(NDK)/NOTICE.toolchain
+	@mkdir -p $(dir $@)
+	cat $^ > $@
 
 $(APK_O)/external-game.id: FORCE
 	@mkdir -p $(APK_O); [ "$$(cat $@ 2>/dev/null)" = '$(APK_EXTERNAL_GAME)' ] || echo '$(APK_EXTERNAL_GAME)' > $@
@@ -94,9 +96,11 @@ $(RELEASE_KEY):
 	 echo "      or for the very first release make it: make PLATFORM=android release-key"; exit 1
 
 # (the libraries: whichever ABIs build-android/lib/ has; rebuilt whenever this ABI's change)
-$(APK): $(APK_DEPS) $(DEBUG_KEY)
+$(APK): $(APK_DEPS) $(APK_O)/external-game.id $(BONUS) $(DEBUG_KEY)
 	$(call pack_apk,$@,$(notdir $(wildcard $(B)/lib/*)),$(DEBUG_SIGN))
 
+dist: override APK_EXTERNAL_GAME := 1
+dist: override BONUS :=
 dist: $(APK_DEPS) $(RELEASE_KEY)
 	$(CHECK_VERSION)
 	@test "$(ABI)" = arm64-v8a || { echo "dist: the release is arm64-v8a (phones): ABI=arm64-v8a"; exit 1; }

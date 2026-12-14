@@ -198,12 +198,12 @@ endif
 GAMELIB_SRCS := tools/gen.py tools/lifter.py tools/neon.py tools/nso.py tools/gamelib_entry.c \
                 runtime/hle/hle_symbols.txt runtime/cpu.h runtime/vfp.h runtime/neon_rt.h runtime/gamelib.h
 GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | sha256sum | cut -c1-16)
-# GEN_ID: what decides the code in generated/. make gen records it there and make dist refuses a release without a match:
+# GEN_ID: check local generated code if present. A runtime release needs no game dump.
 # neither make nor the game notices stale game code, GAMELIB_ID hashes the sources above and not what they generated.
 # (Line endings ignored: Windows and WSL builds share one generated/.)
 GEN_SRCS := tools/gen.py tools/lifter.py tools/neon.py tools/nso.py runtime/hle/hle_symbols.txt
 GEN_ID    = $(shell cat $(GEN_SRCS) | tr -d '\r' | sha256sum | cut -c1-16)
-ifneq ($(filter dist,$(MAKECMDGOALS)),)
+ifneq ($(and $(filter dist,$(MAKECMDGOALS)),$(GEN_SRC)),)
 ifneq ($(shell cat $(GEN)/gen.id 2>/dev/null),$(GEN_ID))
 $(error dist: $(GEN)/ was not made from the current $(GEN_SRCS): run make gen GAME=<the game files> first)
 endif
@@ -576,24 +576,27 @@ cjkfont: $(addprefix $(B)/,$(CJK_FONTS))
 
 LICENSE_TXT = $(B)/licenses/LICENSE.txt $(B)/licenses/THIRD_PARTY_NOTICES.txt $(if $(AV_DEPS),$(B)/licenses/FFmpeg.txt) \
               $(if $(SDL_DEPS),$(B)/licenses/SDL3.txt) $(if $(SHADERC_DEPS),$(B)/licenses/shaderc.txt) \
-              $(if $(ZSTD_DEPS),$(B)/licenses/zstd.txt)
+              $(if $(ZSTD_DEPS),$(B)/licenses/zstd.txt) $(if $(ANDROID),$(B)/licenses/Android.txt)
 licenses: $(LICENSE_TXT)
 $(B)/licenses/%.txt: %
 	@mkdir -p $(dir $@)
 	cp $< $@
-$(B)/licenses/FFmpeg.txt: $(FFMPEG_DIR)/.built
+$(B)/licenses/FFmpeg.txt: $(FFMPEG_DIR)/.built Makefile $(O)/version.id
 	@mkdir -p $(dir $@)
 	@{ echo "This program contains FFmpeg $(FFMPEG_VER) (libavformat, libavcodec, libavutil), linked statically, under the"; \
 	   echo "GNU Lesser General Public License 2.1 or later (below). Its source code is the release at"; \
 	   echo "https://ffmpeg.org/releases/ffmpeg-$(FFMPEG_VER).tar.xz, built with the options in this program's Makefile (FFMPEG_CONF);"; \
-	   echo "the program's own source is at https://github.com/morerokk/MHGURecomp, to rebuild it with a changed FFmpeg."; \
+	   echo "Release sources: https://github.com/a3905579045-alt/MHGU-XX-Relink/releases/tag/$(VERSION)"; \
+	   echo "Use the matching source tree and ffmpeg-$(FFMPEG_VER).tar.xz. See docs/COMPLIANCE.md for relinking."; \
+	   echo "Configure options: $(FFMPEG_CONF)"; \
 	   echo; cat $(FFMPEG_DIR)/src/COPYING.LGPLv2.1; } > $@
 
-$(B)/licenses/SDL3.txt: $(SDL3_DIR)/.built
+$(B)/licenses/SDL3.txt: $(SDL3_DIR)/.built Makefile
 	@mkdir -p $(dir $@)
 	@{ echo "This program contains SDL $(SDL3_VER), $(if $(ANDROID),as libSDL3.so,$(if $(filter windows,$(PLATFORM)),as SDL3.dll,linked statically)), under the zlib license (below). Its source code is"; \
 	   echo "https://github.com/libsdl-org/SDL/releases/download/release-$(SDL3_VER)/SDL3-$(SDL3_VER).tar.gz."; \
-	   echo; cat $(SDL3_DIR)/src/LICENSE.txt; } > $@
+	   echo; cd $(SDL3_DIR)/src && cat LICENSE.txt src/video/yuv2rgb/LICENSE src/hidapi/LICENSE-orig.txt && \
+	   sed -n '/Copyright .*Sun Microsystems/,/is preserved\./p' src/libm/s_atan.c; } > $@
 $(B)/licenses/shaderc.txt: $(SHADERC_DIR)/.built
 	@mkdir -p $(dir $@)
 	@{ echo "This program contains shaderc $(SHADERC_VER) with glslang $(GLSLANG_VER), SPIRV-Tools $(SPIRV_VER) and SPIRV-Headers"; \
@@ -659,8 +662,7 @@ clean:  # (keeps $(B)/data, and the settings, caches and saves wherever the game
 
 # make dist VERSION=0.10.4: the release archive of the build folder, for GitHub (tools/dist.py): in $(DIST)/,
 # Windows-MHGURecomp.<version>.zip or Linux-MHGURecomp.<version>.tar.gz (permissions kept), holding the programs,
-# the game code, the DLLs, licenses/, BONUS (the donor save for bonus/system, when given) and the empty folders the
-# player fills; never the game files, mods, settings or caches of $(B). It prints each archive's size and SHA-256.
+# their DLLs, licenses/ and the empty folders the player fills. Keep game code and saves local.
 # On Windows, with the Android SDK installed (android/android.mk), it then makes the Android one too (android/apk.mk):
 # Android-MHGURecomp.<version>.apk, arm64 only, signed with the release key. ANDROID_DIST= leaves it out.
 DIST  ?= dist
@@ -668,11 +670,19 @@ BONUS ?= $(wildcard $(B)/bonus/system)
 ANDROID_DIST ?= $(if $(filter windows,$(PLATFORM)),$(wildcard $(if $(ANDROID_HOME),$(shell cygpath -u '$(ANDROID_HOME)'),/c/Android/Sdk)/ndk/*))
 CHECK_VERSION = @echo '$(VERSION)' | grep -Eq '^[0-9]+(\.[0-9]+)*$$' || \
 	{ echo "dist: '$(VERSION)' is not a release version: make dist VERSION=<the release's tag, e.g. 0.10.4>"; exit 1; }
+ifneq ($(AV_DEPS),)
+dist: dist-ffmpeg
+.PHONY: dist-ffmpeg
+dist-ffmpeg: $(FFMPEG_TAR)
+	@echo "$(FFMPEG_SHA256)  $<" | sha256sum -c -
+	@mkdir -p $(DIST)
+	cp $< $(DIST)/
+endif
 ifndef ANDROID
-dist: all
+dist: $(EXE) $(UPDATER) $(if $(filter windows,$(PLATFORM)),bundle) licenses pipelist cjkfont
 	$(CHECK_VERSION)
-	$(PY) tools/dist.py $(B) $(DIST) $(PLATFORM) $(VERSION) $(if $(BONUS),--bonus "$(BONUS)")
-	$(if $(ANDROID_DIST),$(MAKE) PLATFORM=android ABI=arm64-v8a dist $(if $(BONUS),BONUS="$(abspath $(BONUS))"),@echo "dist: no Android SDK: no APK")
+	$(PY) tools/dist.py $(B) $(DIST) $(PLATFORM) $(VERSION)
+	$(if $(ANDROID_DIST),$(MAKE) PLATFORM=android ABI=arm64-v8a dist,@echo "dist: no Android SDK: no APK")
 endif
 
 .PHONY: all gen test-lift runtime-objs clean bundle data licenses pipelist cjkfont dist FORCE

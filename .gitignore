@@ -39,6 +39,13 @@ __pycache__/
 *.keystore.pass
 *.jks
 libmhgugame.so
+mhgugame.so
+mhgugame.id
+libmhgugame.id
+exefs/
+romfs/
+bonus/system
+system_backup
 *.nsp
 *.nsz
 *.xci
